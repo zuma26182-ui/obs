@@ -1,0 +1,85 @@
+name: Build obs-udp-stream DLL
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:  # allows manual trigger from GitHub Actions tab
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    
+    steps:
+      # ── 1. Checkout your private repo ────────────────────────────────
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # ── 2. Download & extract FFmpeg ─────────────────────────────────
+      - name: Download FFmpeg
+        run: |
+          $url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-full-shared.7z"
+          Invoke-WebRequest -Uri $url -OutFile "ffmpeg.7z"
+        shell: pwsh
+
+      - name: Extract FFmpeg
+        run: |
+          7z x ffmpeg.7z -oC:\ffmpeg_raw -y
+          $dir = Get-ChildItem C:\ffmpeg_raw | Select-Object -First 1
+          Move-Item "$($dir.FullName)" "C:\ffmpeg"
+        shell: pwsh
+
+      # ── 3. Download OBS Studio + headers ─────────────────────────────
+      - name: Download OBS Studio
+        run: |
+          $url = "https://github.com/obsproject/obs-studio/releases/download/30.2.2/OBS-Studio-30.2.2-Windows.zip"
+          Invoke-WebRequest -Uri $url -OutFile "obs.zip"
+          Expand-Archive obs.zip -DestinationPath C:\obs-studio
+        shell: pwsh
+
+      # OBS headers come from the source repo
+      - name: Download OBS Headers
+        run: |
+          git clone --depth 1 --branch 30.2.2 `
+            https://github.com/obsproject/obs-studio.git `
+            C:\obs-src
+        shell: pwsh
+
+      # ── 4. Configure CMake ────────────────────────────────────────────
+      - name: Configure CMake
+        run: |
+          cmake -B build `
+            -DOBS_ROOT="C:/obs-src" `
+            -DFFMPEG_ROOT="C:/ffmpeg" `
+            -DCMAKE_BUILD_TYPE=Release `
+            -A x64
+        shell: pwsh
+
+      # ── 5. Build ──────────────────────────────────────────────────────
+      - name: Build
+        run: cmake --build build --config Release
+        shell: pwsh
+
+      # ── 6. Collect DLL + required FFmpeg DLLs ────────────────────────
+      - name: Collect output files
+        run: |
+          New-Item -ItemType Directory -Path dist
+          
+          # Plugin DLL
+          Copy-Item "build\Release\obs-udp-stream.dll" dist\
+          
+          # FFmpeg runtime DLLs needed by the plugin
+          Copy-Item "C:\ffmpeg\bin\avformat-*.dll"  dist\
+          Copy-Item "C:\ffmpeg\bin\avcodec-*.dll"   dist\
+          Copy-Item "C:\ffmpeg\bin\avutil-*.dll"    dist\
+          Copy-Item "C:\ffmpeg\bin\swscale-*.dll"   dist\
+          Copy-Item "C:\ffmpeg\bin\swresample-*.dll" dist\
+        shell: pwsh
+
+      # ── 7. Upload as artifact (private download) ──────────────────────
+      - name: Upload DLL artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: obs-udp-stream-dll
+          path: dist\
+          retention-days: 90   # keeps download available for 90 days
+
